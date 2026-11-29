@@ -3,6 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { fetchAllNewsItems } from "@/lib/news-rss";
 import { selectHotNews, type HotNewsKeyword } from "@/lib/hot-news-matching";
+import { buildFinalHotNews } from "@/lib/hot-news-supplement";
 import { kstDateString } from "@/lib/kst-date";
 import { sendDiscordAlert, DiscordAlertColor } from "@/lib/discord-alert";
 import { fetchLatestHotNews } from "@/lib/hot-news-lookup";
@@ -97,8 +98,11 @@ async function verifyApiMatchesDb(supabase: SupabaseClient, asOfDate: string): P
  * has no app-level RLS access at all — see
  * supabase/migrations/0008_hot_news.sql), matches them against the exact
  * same RSS pool GET /api/news already fetches (fetchAllNewsItems,
- * src/lib/news-rss.ts), and freezes the result into hot_news_daily under
- * today's KST date.
+ * src/lib/news-rss.ts), tops up to HOT_NEWS_DISPLAY_LIMIT cards from that
+ * same pool's most recent articles when fewer than that many keywords
+ * matched (src/lib/hot-news-supplement.ts — "source" distinguishes a
+ * keyword-matched row from a supplement one), and freezes the result into
+ * hot_news_daily under today's KST date.
  *
  * A failure anywhere in here (bad RSS fetch, Supabase error, zero
  * keywords, zero matches) never touches the live RSS feed or any other
@@ -141,37 +145,29 @@ export async function GET(request: Request) {
 
     const keywords: HotNewsKeyword[] = keywordRows ?? [];
 
-    if (keywords.length === 0) {
-      // Nothing registered — clear any stale row set under today's date
-      // (e.g. a previous run's leftovers) instead of letting an old pick
-      // linger under a "today" label it no longer matches.
-      stage = "db_delete";
-      await supabase.from("hot_news_daily").delete().eq("effective_date", effectiveDate);
-
-      await sendDiscordAlert({
-        title: "ℹ️ HOT 뉴스 선정 0건 (키워드 없음)",
-        description: "등록된 키워드가 없어 오늘은 HOT 뉴스를 선정하지 않았습니다.",
-        color: DiscordAlertColor.info,
-        fields: [{ name: "날짜", value: effectiveDate }],
-      });
-      await verifyApiMatchesDb(supabase, effectiveDate);
-
-      return NextResponse.json({ effectiveDate, picked: 0, reason: "no_keywords" });
-    }
-
+    // Always fetch the article pool, even with zero keywords registered —
+    // the HOT 뉴스 section still wants up to HOT_NEWS_DISPLAY_LIMIT cards
+    // from the latest-economic-news supplement in that case too, not an
+    // early exit to zero rows.
     stage = "rss_fetch";
     const { articles } = await fetchAllNewsItems();
     stage = "matching";
-    const picks = selectHotNews(keywords, articles);
+    const picks = keywords.length > 0 ? selectHotNews(keywords, articles) : [];
+    stage = "supplementing";
+    const finalItems = buildFinalHotNews(picks, articles);
+
+    const keywordCount = finalItems.filter((item) => item.source === "keyword").length;
+    const supplementCount = finalItems.filter((item) => item.source === "supplement").length;
 
     stage = "db_delete";
     await supabase.from("hot_news_daily").delete().eq("effective_date", effectiveDate);
 
-    if (picks.length > 0) {
+    if (finalItems.length > 0) {
       stage = "db_insert";
-      const rows = picks.map(({ keyword, article }, index) => ({
+      const rows = finalItems.map(({ source, keyword, article }, index) => ({
         effective_date: effectiveDate,
         rank_order: index,
+        source,
         keyword,
         title: article.title,
         url: article.url,
@@ -184,18 +180,26 @@ export async function GET(request: Request) {
       if (insertError) throw insertError;
 
       await sendDiscordAlert({
-        title: "✅ HOT 뉴스 생성 완료",
-        description: `오늘자 HOT 뉴스 ${picks.length}건이 정상적으로 생성되었습니다.`,
+        title:
+          keywords.length === 0
+            ? "✅ HOT 뉴스 생성 완료 (키워드 미등록, 보충 기사만)"
+            : "✅ HOT 뉴스 생성 완료",
+        description: `오늘자 HOT 뉴스 ${finalItems.length}건이 정상적으로 생성되었습니다.`,
         color: DiscordAlertColor.success,
         fields: [
           { name: "날짜", value: effectiveDate, inline: true },
-          { name: "생성 기사 수", value: String(picks.length), inline: true },
+          { name: "생성 기사 수", value: String(finalItems.length), inline: true },
+          { name: "키워드 선정", value: String(keywordCount), inline: true },
+          { name: "보충", value: String(supplementCount), inline: true },
         ],
       });
     } else {
       await sendDiscordAlert({
         title: "ℹ️ HOT 뉴스 선정 0건",
-        description: "키워드와 매칭되는 기사가 없어 오늘은 HOT 뉴스를 선정하지 않았습니다.",
+        description:
+          keywords.length === 0
+            ? "등록된 키워드가 없고 보충할 기사 풀도 비어 있어 오늘은 HOT 뉴스를 선정하지 않았습니다."
+            : "키워드와 매칭되는 기사도, 보충할 기사도 없어 오늘은 HOT 뉴스를 선정하지 않았습니다.",
         color: DiscordAlertColor.info,
         fields: [{ name: "날짜", value: effectiveDate }],
       });
@@ -203,7 +207,12 @@ export async function GET(request: Request) {
 
     await verifyApiMatchesDb(supabase, effectiveDate);
 
-    return NextResponse.json({ effectiveDate, picked: picks.length });
+    return NextResponse.json({
+      effectiveDate,
+      picked: finalItems.length,
+      keywordMatched: keywordCount,
+      supplemented: supplementCount,
+    });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     console.error("hot-news cron failed:", message);
