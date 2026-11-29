@@ -11,7 +11,7 @@ import {
 /** Mirrors Toast's own auto-dismiss pacing convention (Toast uses 3000ms for
  * a passive confirmation) — longer here since this banner asks for an
  * action, not just acknowledgement. */
-const AUTO_DISMISS_MS = 8000;
+const AUTO_DISMISS_MS = 5000;
 /** Must match the Tailwind `duration-200` on the card below — the actual
  * unmount (via `onDismiss`) is deferred by this long so the fade/slide-out
  * has time to play before the element leaves the DOM. */
@@ -39,7 +39,7 @@ const DRAG_DEADZONE_PX = 8;
  * This component only ever renders on the home screen, and the caller
  * (`src/app/page.tsx`) keys it by the return trip's `openedAt` so a second
  * "left for an article, came back" trip — while this one is still showing —
- * remounts it fresh: a new 8s timer and a new enter animation for the new
+ * remounts it fresh: a new 5s timer and a new enter animation for the new
  * article, rather than reusing this instance's already-running timer.
  */
 export default function ArticleReturnBanner({
@@ -51,7 +51,7 @@ export default function ArticleReturnBanner({
 }) {
   // Two-phase visibility so both the enter and the (auto-dismiss) exit get
   // a transition instead of popping in/out instantly: `visible` flips true
-  // one frame after mount (enter), `closing` flips true when the 8s timer
+  // one frame after mount (enter), `closing` flips true when the 5s timer
   // fires (exit) — `onDismiss` itself (which actually removes this from
   // the tree, via the parent's `info` state) only runs after the exit
   // transition has had time to play.
@@ -91,7 +91,7 @@ export default function ArticleReturnBanner({
   }, [closing, onDismiss]);
 
   // Cancels the pending auto-dismiss the instant a press on "기록하기"
-  // starts (pointerdown fires well before click) — otherwise an 8s timeout
+  // starts (pointerdown fires well before click) — otherwise a 5s timeout
   // landing mid-tap could flip `closing` and start removing this element
   // before the click event it's still waiting on ever fires.
   function cancelAutoDismiss() {
