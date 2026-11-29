@@ -3,12 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 import HotNewsCard from "./HotNewsCard";
 import { track } from "@/lib/mixpanel";
-import type { LatestNewsItem } from "@/lib/news-rss";
-
-interface HotNewsResponse {
-  effectiveDate: string;
-  articles: LatestNewsItem[];
-}
+import { readHotNewsCache, writeHotNewsCache } from "@/lib/hot-news-cache";
+import type { PublicHotNews } from "@/lib/hot-news-public";
 
 /**
  * "지금 주목할 뉴스" — a horizontal-scroll row of admin-curated,
@@ -17,11 +13,19 @@ interface HotNewsResponse {
  * hot_news_daily — today's KST date if already written, else the most
  * recent prior day, per src/lib/hot-news-lookup.ts). Renders nothing at
  * all — not even the section title — only once nothing at all is
- * available within that lookup's staleness window, per "적합한 기사가
- * 없으면 HOT 섹션을 숨기고 기존 뉴스 목록은 정상적으로 보여줍니다": a
- * fetch failure or a truly empty window never blocks or alters anything
- * below it on the home screen (LatestNewsList is a separate component,
- * untouched either way).
+ * available anywhere (server, this component's own fetch, and the local
+ * cache below all empty): a fetch failure or a truly empty window never
+ * blocks or alters anything below it on the home screen (LatestNewsList is
+ * a separate component, untouched either way).
+ *
+ * Never shows a loading state and never blanks out an already-shown set.
+ * `initialData` (src/app/page.tsx's server-rendered fetch) covers the
+ * very first paint, a localStorage cache (src/lib/hot-news-cache.ts)
+ * covers every later remount (tab switch back to home, app relaunch)
+ * without waiting on a network round trip, and the background revalidation
+ * fetch below only ever *replaces* the shown set — on an error or an empty
+ * response (cron hasn't produced a new set yet today) it leaves whatever
+ * was already on screen exactly as it was.
  *
  * Layout borrows the already-designed (but unused in production)
  * NewsCard/NewsCarousel pattern — snap-x horizontal scroll, rounded-2xl
@@ -31,26 +35,50 @@ interface HotNewsResponse {
  * DESIGN.md as unused; this is a new component over the real
  * LatestNewsItem shape instead.
  */
-export default function HotNewsSection() {
-  const [data, setData] = useState<HotNewsResponse | null>(null);
+export default function HotNewsSection({ initialData }: { initialData?: PublicHotNews }) {
+  const [data, setData] = useState<PublicHotNews | null>(
+    initialData && initialData.articles.length > 0 ? initialData : null,
+  );
   const trackedViewRef = useRef(false);
+
+  // Only matters when the server-rendered first paint had nothing to show
+  // (initialData empty) — reads localStorage in an effect, never in the
+  // useState initializer above, since this component is also rendered on
+  // the server for that first paint and `localStorage` doesn't exist there
+  // (same one-time-external-read pattern as LatestNewsList's readUrls
+  // effect). If `data` is already set, this is a no-op.
+  useEffect(() => {
+    if (data) return;
+    const cached = readHotNewsCache();
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- see comment above
+    if (cached) setData(cached);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- intentionally mount-only, like LatestNewsList's readUrls effect
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
     fetch("/api/hot-news", { cache: "no-store" })
       .then((res) => res.json())
-      .then((json: HotNewsResponse) => {
-        if (cancelled) return;
+      .then((json: PublicHotNews) => {
+        // A failed/empty revalidation keeps whatever's already shown —
+        // never swap in an empty set over a good one.
+        if (cancelled || json.articles.length === 0) return;
         setData(json);
       })
       .catch(() => {
-        if (cancelled) return;
-        setData({ effectiveDate: "", articles: [] });
+        // Keep the last known-good set; see the function doc above.
       });
     return () => {
       cancelled = true;
     };
   }, []);
+
+  // Keeps the local cache in sync with whatever's actually on screen,
+  // regardless of whether it got there via initialData, the cache itself
+  // (re-writing is a harmless no-op), or a successful revalidation fetch.
+  useEffect(() => {
+    if (data && data.articles.length > 0) writeHotNewsCache(data);
+  }, [data]);
 
   // Guards against React Strict Mode's dev-only double effect invoke, same
   // pattern as home_viewed in src/app/page.tsx.
