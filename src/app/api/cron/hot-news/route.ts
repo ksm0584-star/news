@@ -4,6 +4,7 @@ import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { fetchAllNewsItems } from "@/lib/news-rss";
 import { selectHotNews, type HotNewsKeyword } from "@/lib/hot-news-matching";
 import { buildFinalHotNews } from "@/lib/hot-news-supplement";
+import { evaluateEconomicRelevance } from "@/lib/hot-news-economic-relevance";
 import { kstDateString } from "@/lib/kst-date";
 import { sendDiscordAlert, DiscordAlertColor } from "@/lib/discord-alert";
 import { fetchLatestHotNews } from "@/lib/hot-news-lookup";
@@ -98,11 +99,17 @@ async function verifyApiMatchesDb(supabase: SupabaseClient, asOfDate: string): P
  * has no app-level RLS access at all — see
  * supabase/migrations/0008_hot_news.sql), matches them against the exact
  * same RSS pool GET /api/news already fetches (fetchAllNewsItems,
- * src/lib/news-rss.ts), tops up to HOT_NEWS_DISPLAY_LIMIT cards from that
- * same pool's most recent articles when fewer than that many keywords
- * matched (src/lib/hot-news-supplement.ts — "source" distinguishes a
- * keyword-matched row from a supplement one), and freezes the result into
- * hot_news_daily under today's KST date.
+ * src/lib/news-rss.ts) — narrowed first to articles evaluateEconomicRelevance
+ * (src/lib/hot-news-economic-relevance.ts) judges economically relevant,
+ * so a non-economic article (politician obituary, family-life human
+ * interest, etc.) can never be selected by either path below, even as a
+ * supplement filler — then tops up to HOT_NEWS_DISPLAY_LIMIT cards from
+ * that same (already economic-filtered) pool's most recent articles when
+ * fewer than that many keywords matched (src/lib/hot-news-supplement.ts —
+ * "source" distinguishes a keyword-matched row from a supplement one; if
+ * fewer than HOT_NEWS_DISPLAY_LIMIT economically-relevant articles exist
+ * at all, the result is simply shorter — never padded with an irrelevant
+ * one), and freezes the result into hot_news_daily under today's KST date.
  *
  * A failure anywhere in here (bad RSS fetch, Supabase error, zero
  * keywords, zero matches) never touches the live RSS feed or any other
@@ -151,10 +158,17 @@ export async function GET(request: Request) {
     // early exit to zero rows.
     stage = "rss_fetch";
     const { articles } = await fetchAllNewsItems();
+    stage = "economic_relevance_filter";
+    // 키워드 매칭·보충 양쪽에 동일하게 적용 — 둘 중 하나만 거치면 다른 경로로
+    // 비경제 기사가 새어나갈 수 있어, 두 함수에 넘기기 전에 풀 자체를 한 번만
+    // 걸러낸다(hot-news-matching.ts/hot-news-supplement.ts 자체는 무수정).
+    const economicArticles = articles.filter(
+      (article) => evaluateEconomicRelevance(article.title).isEconomic,
+    );
     stage = "matching";
-    const picks = keywords.length > 0 ? selectHotNews(keywords, articles) : [];
+    const picks = keywords.length > 0 ? selectHotNews(keywords, economicArticles) : [];
     stage = "supplementing";
-    const finalItems = buildFinalHotNews(picks, articles);
+    const finalItems = buildFinalHotNews(picks, economicArticles);
 
     const keywordCount = finalItems.filter((item) => item.source === "keyword").length;
     const supplementCount = finalItems.filter((item) => item.source === "supplement").length;
@@ -191,6 +205,11 @@ export async function GET(request: Request) {
           { name: "생성 기사 수", value: String(finalItems.length), inline: true },
           { name: "키워드 선정", value: String(keywordCount), inline: true },
           { name: "보충", value: String(supplementCount), inline: true },
+          {
+            name: "경제 관련성 필터 통과",
+            value: `${economicArticles.length} / ${articles.length}`,
+            inline: true,
+          },
         ],
       });
     } else {
@@ -201,7 +220,14 @@ export async function GET(request: Request) {
             ? "등록된 키워드가 없고 보충할 기사 풀도 비어 있어 오늘은 HOT 뉴스를 선정하지 않았습니다."
             : "키워드와 매칭되는 기사도, 보충할 기사도 없어 오늘은 HOT 뉴스를 선정하지 않았습니다.",
         color: DiscordAlertColor.info,
-        fields: [{ name: "날짜", value: effectiveDate }],
+        fields: [
+          { name: "날짜", value: effectiveDate, inline: true },
+          {
+            name: "경제 관련성 필터 통과",
+            value: `${economicArticles.length} / ${articles.length}`,
+            inline: true,
+          },
+        ],
       });
     }
 

@@ -8,7 +8,7 @@ import { track, trackClick } from "@/lib/mixpanel";
 import { saveArticleReturnInfo } from "@/lib/article-return";
 import { markArticleRead } from "@/lib/read-articles";
 import { isNativePlatform } from "@/lib/platform";
-import { illustrationSrc, resolveIllustrationTheme } from "@/lib/hot-news-illustration";
+import { illustrationSrc, resolveIllustrationThemeV2 } from "@/lib/hot-news-illustration";
 import type { LatestNewsItem } from "@/lib/news-rss";
 
 /**
@@ -23,10 +23,14 @@ import type { LatestNewsItem } from "@/lib/news-rss";
  *
  * Image: a real, rights-cleared article photo (`article.imageUrl`, gated by
  * news-rss.ts's own allowThumbnail policy — unaffected by this component)
- * is shown when present and loads successfully; otherwise a pre-rendered,
- * sector-matched SVG illustration (hot-news-illustration.ts) fills the same
- * box. (2026-10-25: this used to carry a "주제 일러스트" label pill —
- * removed per explicit request; selection/display logic is unchanged.)
+ * is shown when present and loads successfully; otherwise a pre-rendered SVG
+ * illustration fills the same box, picked by resolveIllustrationThemeV2
+ * (hot-news-illustration.ts) — gated on hot-news-economic-relevance.ts's own
+ * judgment first, so a non-economic article always gets the neutral
+ * "general-economy" illustration instead of a theme guessed from an
+ * incidental title keyword. (2026-10-25: this used to carry a "주제
+ * 일러스트" label pill — removed per explicit request; selection/display
+ * logic is unchanged.)
  */
 export default function HotNewsCard({
   article,
@@ -41,7 +45,7 @@ export default function HotNewsCard({
 }) {
   const [photoFailed, setPhotoFailed] = useState(false);
   const showRealPhoto = Boolean(article.imageUrl) && !photoFailed;
-  const illustrationUrl = illustrationSrc(resolveIllustrationTheme(article));
+  const illustrationUrl = illustrationSrc(resolveIllustrationThemeV2(article));
 
   function handleClick(event: MouseEvent<HTMLAnchorElement>) {
     trackClick("home_hot_news_card_click", {
