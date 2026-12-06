@@ -17,6 +17,9 @@ import { getReadArticleUrls, markArticleRead } from "@/lib/read-articles";
 import { isNativePlatform } from "@/lib/platform";
 import type { LatestNewsItem } from "@/lib/news-rss";
 
+/** "전체" 탭에서 한 번에 보여 주는 기사 수 (최초 + 하단 도달 시 추가분). */
+const PAGE_SIZE = 10;
+
 /**
  * Replaces NewsCarousel on the home screen with a vertical list backed by
  * real articles from GET /api/news (server-side RSS fetch, see
@@ -25,6 +28,7 @@ import type { LatestNewsItem } from "@/lib/news-rss";
  */
 export default function LatestNewsList() {
   const [category, setCategory] = useState<NewsCategory>(ALL_CATEGORY);
+  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
   const [articles, setArticles] = useState<LatestNewsItem[] | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
   const [readUrls, setReadUrls] = useState<Set<string>>(() => new Set());
@@ -61,9 +65,41 @@ export default function LatestNewsList() {
       ? distributeAcrossSectors(articles ?? [])
       : (articles ?? []).filter((article) => article.sector === category);
 
+  // "전체"만 10개씩 잘라 보여 준다. 이미 불러온 articles를 그대로 slice할 뿐
+  // 추가 요청은 없고, 정렬(distributeAcrossSectors 결과)도 그대로다.
+  const paginated = category === ALL_CATEGORY;
+  const shown = paginated ? filtered.slice(0, visibleCount) : filtered;
+  const hasMore = paginated && visibleCount < filtered.length;
+
   const listRef = useRef<HTMLDivElement>(null);
-  const articleIds = JSON.stringify(filtered.map((article) => articleAnalyticsId(article.url)));
-  useNewsListAnalytics(listRef, category, articleIds, filtered.length);
+  const sentinelRef = useRef<HTMLDivElement>(null);
+  const articleIds = JSON.stringify(shown.map((article) => articleAnalyticsId(article.url)));
+  useNewsListAnalytics(listRef, category, articleIds, shown.length);
+
+  // 하단 sentinel이 보이기 시작하면 다음 10개를 추가. 연속 감지돼도 상한
+  // (filtered.length)으로 clamp되고 기사 목록은 slice라 중복이 생기지 않는다.
+  // visibleCount가 바뀔 때마다 observer를 새로 만들어, 추가 후에도 sentinel이
+  // 여전히 화면 근처면 한 번 더 이어서 불러온다.
+  const total = filtered.length;
+  useEffect(() => {
+    if (!hasMore) return;
+    const node = sentinelRef.current;
+    if (!node) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (!entries.some((entry) => entry.isIntersecting)) return;
+        setVisibleCount((count) => Math.min(count + PAGE_SIZE, total));
+      },
+      { rootMargin: "300px 0px" },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [hasMore, visibleCount, total]);
+
+  function handleSelectCategory(next: NewsCategory) {
+    setCategory(next);
+    setVisibleCount(PAGE_SIZE);
+  }
 
   // Fired at the moment the user leaves for the original article — moved
   // here from the record-writing screen's own mount effect, which used to
@@ -139,7 +175,7 @@ export default function LatestNewsList() {
           this header lives on the wrapping div, not on that component. */}
       <h2 className="px-5 text-[15px] font-bold text-foreground">최신 경제 뉴스</h2>
       <div className="mt-4">
-        <CategoryTabs selected={category} onSelect={setCategory} />
+        <CategoryTabs selected={category} onSelect={handleSelectCategory} />
       </div>
 
       <div
@@ -167,7 +203,7 @@ export default function LatestNewsList() {
           />
         ) : (
           <div className="flex flex-col gap-2.5">
-            {filtered.map((article, index) => {
+            {shown.map((article, index) => {
               const isRead = readUrls.has(article.url);
               const hasUrl = isHttpUrl(article.url);
               const cardKey = hasUrl ? article.url : `${article.title}-${article.publishedAt}`;
@@ -247,6 +283,7 @@ export default function LatestNewsList() {
                 </div>
               );
             })}
+            {hasMore && <div ref={sentinelRef} aria-hidden="true" className="h-px" />}
           </div>
         )}
       </div>
