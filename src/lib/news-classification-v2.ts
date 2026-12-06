@@ -309,7 +309,26 @@ export interface FilterResult {
   reason?: string;
 }
 
+const ENTERTAINMENT_AWARD = /베스트\s*아티스트|가요\s*대상|음악방송/;
+const AWARD_RESULT = /등극|수상|트로피|[0-9]+관왕/;
+const GAME_RESULT =
+  /[0-9]+\s*득점.*(?:격파|제압|승리|연승|신승)|(?:연장\s*접전|연장전).*?(?:격파|제압|승리|신승)/;
+const INDUSTRY_CONTEXT =
+  /실적|매출|영업이익|거래액|투자|중계권|판권|스폰서십|후원\s*계약|시장\s*규모|주가|인수합병/;
+
+/** A company or sponsor name in a results headline can also be a team name. */
+export function isEntertainmentOrSportsResult(title: string): boolean {
+  return (
+    !INDUSTRY_CONTEXT.test(title) &&
+    ((ENTERTAINMENT_AWARD.test(title) && AWARD_RESULT.test(title)) || GAME_RESULT.test(title))
+  );
+}
+
 export function evaluateNonEconomicFilter(title: string, v2Scores: ClassificationResult["scores"]): FilterResult {
+  if (isEntertainmentOrSportsResult(title)) {
+    return { excluded: true, reason: "entertainment_or_sports_result" };
+  }
+
   const hasAnyEconomicSignal = Object.keys(v2Scores).length > 0;
   if (hasAnyEconomicSignal) return { excluded: false };
 

@@ -1,4 +1,5 @@
 import type { LatestNewsItem } from "./news-rss";
+import { isEntertainmentOrSportsResult } from "./news-classification-v2";
 
 /**
  * 홈 최신 뉴스 목록의 복원용 저장소. 기사 원문을 보고 홈으로 돌아오면 페이지가
@@ -22,7 +23,10 @@ export function readCachedArticles(): LatestNewsItem[] | null {
     if (!raw) return null;
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed) || parsed.length === 0) return null;
-    return parsed as LatestNewsItem[];
+    const articles = (parsed as LatestNewsItem[]).filter(
+      (article) => typeof article?.title === "string" && !isEntertainmentOrSportsResult(article.title),
+    );
+    return articles.length ? articles : null;
   } catch {
     return null;
   }
