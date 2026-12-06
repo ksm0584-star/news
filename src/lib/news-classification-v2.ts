@@ -309,12 +309,15 @@ export interface FilterResult {
   reason?: string;
 }
 
-/** 시상식 이름: 연도가 붙은 약칭(AAA 2026), 시상식·어워즈 표기, 대표 시상식, 방송 음악 순위 용어. */
+/** 시상식 이름: 연도가 붙은 약칭(AAA 2026·AAA2026), 따옴표로 묶은 'AAA'(신용등급 'AAA 등급'은 제외), 시상식·어워즈 표기, 대표 시상식, 방송 음악 순위 용어. */
 const AWARD_CEREMONY =
-  /\b(?:AAA|MAMA|MMA|GDA|SMA|KGMA)\s*20\d{2}|시상식|어워즈|어워드|골든\s*디스크|청룡영화상|백상예술대상|그래미|에미상|베스트\s*아티스트|가요\s*대상|음악방송/i;
+  /\b(?:AAA|MAMA|MMA|GDA|SMA|KGMA)\s*20\d{2}|[‘'“"]\s*AAA\b(?!\s*등급)|시상식|어워즈|어워드|골든\s*디스크|청룡영화상|백상예술대상|그래미|에미상|베스트\s*아티스트|가요\s*대상|음악방송/i;
 /** 상 종류(인기상 등)는 단독으로는 쓰지 않고 아래 결과 표현과 함께일 때만 본다. */
 const AWARD_PRIZE = /인기상|본상|신인상/;
 const AWARD_RESULT = /등극|수상|트로피|[0-9]+관왕|영예|영광|거머쥐|차지/;
+/** 수상 결과가 없는 현장 보도 표현 — 시상식 이름과 함께일 때만 본다(단독으로는 제외하지 않음). */
+const AWARD_SCENE =
+  /열기|팬들|현장|피날레|레드카펫|\[포토\]|드론|첫날|둘째\s*날|마지막\s*날|개막|무대|공연|대상\s*가수|타이틀/;
 const GAME_RESULT =
   /[0-9]+\s*득점.*(?:격파|제압|승리|연승|신승)|(?:연장\s*접전|연장전).*?(?:격파|제압|승리|신승)/;
 const INDUSTRY_CONTEXT =
@@ -324,7 +327,8 @@ const INDUSTRY_CONTEXT =
 export function isEntertainmentOrSportsResult(title: string): boolean {
   return (
     !INDUSTRY_CONTEXT.test(title) &&
-    (((AWARD_CEREMONY.test(title) || AWARD_PRIZE.test(title)) && AWARD_RESULT.test(title)) ||
+    ((AWARD_CEREMONY.test(title) && (AWARD_RESULT.test(title) || AWARD_SCENE.test(title))) ||
+      (AWARD_PRIZE.test(title) && AWARD_RESULT.test(title)) ||
       GAME_RESULT.test(title))
   );
 }
