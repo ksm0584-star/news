@@ -1141,7 +1141,8 @@ Toast 섹션 뒤의 "그 외 공통 컴포넌트" 항목에서 별도로 다룹�
     자동 닫힘(`AUTO_DISMISS_MS`)만 있습니다.
   - **애니메이션**: 마운트 한 프레임 뒤 `opacity-0 translate-y-2` →
     `opacity-100 translate-y-0`으로 전환(`transition-[opacity,transform]
-    duration-200 ease-out`)해 아래에서 살짝 떠오르며 나타나고, 자동 닫힘
+    ease-out`, 등장 중에만 `duration-300`, 이후 `duration-200`)해 아래에서
+    살짝 떠오르며 300ms 동안 나타나고, 자동 닫힘
     시에도 같은 클래스를 반대로 적용해 200ms 페이드·슬라이드 아웃 뒤에야
     실제로 DOM에서 제거됩니다(바운스 없음). `motion-reduce:transition-none`
     으로 `prefers-reduced-motion`을 존중합니다.

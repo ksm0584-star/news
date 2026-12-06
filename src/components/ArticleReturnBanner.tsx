@@ -12,6 +12,9 @@ import {
  * a passive confirmation) — longer here since this banner asks for an
  * action, not just acknowledgement. */
 const AUTO_DISMISS_MS = 5000;
+/** Enter animation length. Must match the Tailwind `duration-300` applied
+ * to the card below while `entering` is true. */
+const ENTER_DURATION_MS = 300;
 /** Must match the Tailwind `duration-200` on the card below — the actual
  * unmount (via `onDismiss`) is deferred by this long so the fade/slide-out
  * has time to play before the element leaves the DOM. */
@@ -57,6 +60,9 @@ export default function ArticleReturnBanner({
   // transition has had time to play.
   const [visible, setVisible] = useState(false);
   const [closing, setClosing] = useState(false);
+  // True only until the enter transition has finished, so the 300ms
+  // duration applies to the enter alone — exit and swipe snap-back keep 200ms.
+  const [entering, setEntering] = useState(true);
   const autoDismissTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Swipe-to-dismiss. `dragY`/`dragging` only ever get touched by the
@@ -75,6 +81,11 @@ export default function ArticleReturnBanner({
   useEffect(() => {
     const raf = requestAnimationFrame(() => setVisible(true));
     return () => cancelAnimationFrame(raf);
+  }, []);
+
+  useEffect(() => {
+    const timeout = setTimeout(() => setEntering(false), ENTER_DURATION_MS);
+    return () => clearTimeout(timeout);
   }, []);
 
   useEffect(() => {
@@ -194,7 +205,7 @@ export default function ArticleReturnBanner({
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerCancel}
         onClickCapture={handleClickCapture}
-        className={`touch-none flex items-center gap-3 rounded-full bg-foreground/70 px-4 py-3 shadow-lg transition-[opacity,transform] duration-200 ease-out motion-reduce:transition-none ${
+        className={`touch-none flex items-center gap-3 rounded-full bg-foreground/70 px-4 py-3 shadow-lg transition-[opacity,transform] ${entering ? "duration-300" : "duration-200"} ease-out motion-reduce:transition-none ${
           visible && !closing ? "translate-y-0 opacity-100" : "translate-y-2 opacity-0"
         }`}
       >
