@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type MouseEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
 import { articleAnalytics, articleAnalyticsId } from "@/lib/article-analytics";
 import { useNewsListAnalytics } from "@/lib/use-news-list-analytics";
 import Link from "next/link";
@@ -16,6 +16,12 @@ import { isHttpUrl, saveArticleReturnInfo } from "@/lib/article-return";
 import { getReadArticleUrls, markArticleRead } from "@/lib/read-articles";
 import { isNativePlatform } from "@/lib/platform";
 import type { LatestNewsItem } from "@/lib/news-rss";
+import {
+  readCachedArticles,
+  readViewState,
+  writeCachedArticles,
+  writeViewState,
+} from "@/lib/news-list-cache";
 
 /** "전체" 탭에서 한 번에 보여 주는 기사 수 (최초 + 하단 도달 시 추가분). */
 const PAGE_SIZE = 10;
@@ -38,24 +44,93 @@ export default function LatestNewsList() {
     setReadUrls(getReadArticleUrls());
   }, []);
 
+  // 복원 상태. 서버 렌더·hydration은 항상 "캐시 없음"으로 시작해야 하므로
+  // (localStorage가 서버에는 없음) 브라우저 paint 전에 도는 layout effect에서
+  // 캐시된 목록 + 보던 상태를 한 번에 되돌린다 — 로딩 문구가 한 프레임도
+  // 그려지지 않는다. hydrated가 true가 되기 전에는 저장하지 않아, 기본값이
+  // 저장된 상태를 덮어쓰지 않는다.
+  const [hydrated, setHydrated] = useState(false);
+  const pendingScrollRef = useRef<number | null>(null);
+  const hasCacheRef = useRef(false);
+
+  useLayoutEffect(() => {
+    const cached = readCachedArticles();
+    if (cached) {
+      hasCacheRef.current = true;
+      const view = readViewState();
+      /* eslint-disable react-hooks/set-state-in-effect -- one-time external (storage) read, see use-article-return-banner.ts */
+      setArticles(cached);
+      if (view) {
+        setCategory(view.category as NewsCategory);
+        setVisibleCount(Math.max(PAGE_SIZE, view.visibleCount));
+        pendingScrollRef.current = view.scrollY;
+      }
+      /* eslint-enable react-hooks/set-state-in-effect */
+    }
+    setHydrated(true);
+  }, []);
+
+  // 복원된 목록이 DOM에 그려진 직후(같은 paint 전) 읽던 위치로 이동.
+  useLayoutEffect(() => {
+    if (!hydrated || pendingScrollRef.current === null) return;
+    window.scrollTo(0, pendingScrollRef.current);
+    pendingScrollRef.current = null;
+  }, [hydrated]);
+
   useEffect(() => {
+    if (!hydrated) return;
+    const prev = readViewState();
+    writeViewState({ category, visibleCount, scrollY: prev?.scrollY ?? 0 });
+  }, [hydrated, category, visibleCount]);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    let ticking = false;
+    const onScroll = () => {
+      if (ticking) return;
+      ticking = true;
+      requestAnimationFrame(() => {
+        ticking = false;
+        const prev = readViewState();
+        if (prev) writeViewState({ ...prev, scrollY: window.scrollY });
+      });
+    };
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, [hydrated]);
+
+  // 캐시가 있으면 기존 목록을 그대로 보여 주면서 백그라운드로만 갱신한다.
+  // (서버는 6시간 revalidate — 여기서는 요청만 하고 주기는 건드리지 않음.)
+  // 갱신이 실패하거나 비어 있으면 캐시된 목록을 유지한다. 내용이 같으면
+  // state를 바꾸지 않아 읽는 중 목록이 흔들리지 않는다.
+  useEffect(() => {
+    if (!hydrated) return;
     let cancelled = false;
     fetch("/api/news")
       .then((res) => res.json())
       .then((data: { articles: LatestNewsItem[]; error?: string }) => {
         if (cancelled) return;
+        if (data.articles.length > 0) {
+          writeCachedArticles(data.articles);
+          setArticles((prev) =>
+            prev && JSON.stringify(prev) === JSON.stringify(data.articles) ? prev : data.articles,
+          );
+          setLoadFailed(false);
+          return;
+        }
+        if (hasCacheRef.current) return;
         setArticles(data.articles);
         setLoadFailed(Boolean(data.error) && data.articles.length === 0);
       })
       .catch(() => {
-        if (cancelled) return;
+        if (cancelled || hasCacheRef.current) return;
         setArticles([]);
         setLoadFailed(true);
       });
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [hydrated]);
 
   // "전체"만 섹터별로 교차 배치 — 개별 섹터 탭은 API가 이미 내려준 최신순
   // 그대로 필터링만 한다(정렬·필터링 동작 변경 없음). distributeAcrossSectors
@@ -186,8 +261,12 @@ export default function LatestNewsList() {
         className="mt-3 px-5"
       >
         {articles === null ? (
+          // hydrated 전(서버 HTML·첫 paint)에는 문구 없이 같은 높이만 잡아
+          // 둔다 — 복원할 캐시가 있는지 아직 모르는 시점에 로딩 문구가
+          // 먼저 그려졌다 사라지는 깜빡임을 막는다. 캐시가 없는 첫 방문은
+          // hydration 직후 기존 로딩 안내가 그대로 뜬다.
           <div className="flex items-center justify-center py-10 text-[13px] text-muted">
-            뉴스를 불러오는 중이에요
+            {hydrated ? "뉴스를 불러오는 중이에요" : <span className="invisible">&nbsp;</span>}
           </div>
         ) : loadFailed ? (
           <EmptyState
