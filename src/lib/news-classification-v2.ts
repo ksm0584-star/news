@@ -320,22 +320,25 @@ const AWARD_SCENE =
   /열기|팬들|현장|피날레|레드카펫|\[포토\]|드론|첫날|둘째\s*날|마지막\s*날|개막|무대|공연|대상\s*가수|타이틀/;
 const GAME_RESULT =
   /[0-9]+\s*득점.*(?:격파|제압|승리|연승|신승)|(?:연장\s*접전|연장전).*?(?:격파|제압|승리|신승)/;
+const BEAUTY_PAGEANT = /미스\s*유니버스|미스\s*월드|미스\s*코리아/;
+const PERSONAL_STORY = /계부|계모|친부|친모|가정사|가족사/;
 const INDUSTRY_CONTEXT =
   /실적|매출|영업이익|거래액|투자|중계권|판권|스폰서십|후원\s*계약|시장\s*규모|주가|인수합병/;
 
 /** A company or sponsor name in a results headline can also be a team name. */
-export function isEntertainmentOrSportsResult(title: string): boolean {
+export function isNonEconomicEntertainmentOrSports(title: string): boolean {
   return (
     !INDUSTRY_CONTEXT.test(title) &&
     ((AWARD_CEREMONY.test(title) && (AWARD_RESULT.test(title) || AWARD_SCENE.test(title))) ||
       (AWARD_PRIZE.test(title) && AWARD_RESULT.test(title)) ||
+      (BEAUTY_PAGEANT.test(title) && PERSONAL_STORY.test(title)) ||
       GAME_RESULT.test(title))
   );
 }
 
 export function evaluateNonEconomicFilter(title: string, v2Scores: ClassificationResult["scores"]): FilterResult {
-  if (isEntertainmentOrSportsResult(title)) {
-    return { excluded: true, reason: "entertainment_or_sports_result" };
+  if (isNonEconomicEntertainmentOrSports(title)) {
+    return { excluded: true, reason: "non_economic_entertainment_or_sports" };
   }
 
   const hasAnyEconomicSignal = Object.keys(v2Scores).length > 0;
